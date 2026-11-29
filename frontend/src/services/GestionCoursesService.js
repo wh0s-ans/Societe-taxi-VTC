@@ -100,6 +100,17 @@ class GestionCoursesService {
     return await response.json(); // { prix_estime, type_vehicule }
   }
 
+  /* POSITION CHAUFFEUR : Met à jour la position GPS en direct du chauffeur */
+  static async updatePosition(lat, lon) {
+    const response = await fetch(`${API_URL}/chauffeur/position`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ lat, lon }),
+    });
+    if (!response.ok) throw new Error(await this.lireErreur(response));
+    return await response.json();
+  }
+
   /* STATISTIQUES : Tableau de bord admin */
   static async getStatistiques() {
     const response = await fetch(`${API_URL}/statistiques`, { headers: this.getHeaders() });

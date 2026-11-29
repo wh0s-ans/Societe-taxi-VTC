@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import CasablancaMap from './CasablancaMap';
+import CasablancaMap, { calculerDistanceKm } from './CarteTrajet';
 
 // Carte Course : présentation hiérarchique, contrastée et sans éléments superflus
-function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer }) {
+function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer, driverLocation = null }) {
   const [voirCarte, setVoirCarte] = useState(false);
   const aCoordonnees = Boolean(
     course.depart_lat && course.depart_lon && course.arrivee_lat && course.arrivee_lon
   );
+  const distanceVersDepart =
+    roleActuel === 'chauffeur' && driverLocation && course.depart_lat && course.depart_lon
+      ? calculerDistanceKm(driverLocation.lat, driverLocation.lon, course.depart_lat, course.depart_lon)
+      : null;
   const getBadgeConfig = (statut) => {
     switch (statut) {
       case 'En attente':
@@ -38,6 +42,11 @@ function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer }) {
             <i className={`bi ${badge.icon}`}></i>
             {course.statut}
           </span>
+          {distanceVersDepart !== null && course.statut === 'En attente' && (
+            <span className="badge bg-primary-subtle text-primary rounded-pill" style={{ fontSize: '0.72rem' }}>
+              <i className="bi bi-geo-alt me-1"></i>À {distanceVersDepart} km
+            </span>
+          )}
         </div>
         <div className="font-display">
           <span className="fs-4 fw-bold" style={{ color: 'var(--color-brand-deep)' }}>
@@ -71,7 +80,7 @@ function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer }) {
         </span>
       </div>
 
-      {course.chauffeur && (
+      {course.chauffeur && roleActuel !== 'chauffeur' && (
         <div className="p-2.5 mb-3 rounded-2 border border-success border-opacity-25 bg-success bg-opacity-10 small">
           <div className="fw-bold text-dark d-flex align-items-center gap-1.5 mb-0.5">
             <i className="bi bi-shield-check text-success"></i>
@@ -93,7 +102,7 @@ function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer }) {
           </button>
           {voirCarte && (
             <div className="mt-2">
-              <CasablancaMap readOnlyRoute={course} height="210px" />
+              <CasablancaMap readOnlyRoute={course} driverLocation={driverLocation} height="210px" />
             </div>
           )}
         </div>

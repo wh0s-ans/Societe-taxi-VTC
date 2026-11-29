@@ -36,6 +36,24 @@ function creerIconeMarqueur(lettre, couleurFond) {
 const iconeDepart = creerIconeMarqueur('A', '#00c864');
 const iconeArrivee = creerIconeMarqueur('B', '#e11d48');
 const iconeRecherche = creerIconeMarqueur('•', '#0a0f1a');
+const iconeChauffeur = creerIconeMarqueur('C', '#2563eb');
+
+/* Calcul de distance Haversine en km entre deux coordonnées GPS */
+export function calculerDistanceKm(lat1, lon1, lat2, lon2) {
+  if ([lat1, lon1, lat2, lon2].some((v) => v === null || v === undefined || Number.isNaN(Number(v)))) {
+    return null;
+  }
+  const R = 6371;
+  const dLat = ((Number(lat2) - Number(lat1)) * Math.PI) / 180;
+  const dLon = ((Number(lon2) - Number(lon1)) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((Number(lat1) * Math.PI) / 180) *
+      Math.cos((Number(lat2) * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return Number((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2));
+}
 
 /* Formatage lisible d'une adresse renvoyée par Nominatim */
 function formaterAdresseNominatim(data, lat, lon) {
@@ -76,7 +94,7 @@ function ControleurCarte({ focusCible, routeCoords, onCarteClic }) {
 }
 
 /* Composant Carte interactive (Photon + Nominatim + OSRM) */
-function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readOnlyRoute = null }) {
+function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readOnlyRoute = null, driverLocation = null }) {
   const [pointA, setPointA] = useState(
     readOnlyRoute?.depart_lat && readOnlyRoute?.depart_lon
       ? { lat: Number(readOnlyRoute.depart_lat), lon: Number(readOnlyRoute.depart_lon), adresse: readOnlyRoute.depart || 'Départ' }
@@ -98,6 +116,8 @@ function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readO
   const [rechercheEnCours, setRechercheEnCours] = useState(false);
   const [repereTemp, setRepereTemp] = useState(null);
   const [focusCible, setFocusCible] = useState(null);
+  const [gpsEnCours, setGpsEnCours] = useState(false);
+  const [erreurGps, setErreurGps] = useState('');
   const debounceRef = useRef(null);
 
   /* Géocodage inversé via Nominatim */
@@ -259,6 +279,32 @@ function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readO
     setRouteCoords([]);
     setInfosRoute(null);
     setRepereTemp(null);
+    setErreurGps('');
+  };
+
+  /* Place uniquement le point de départ (A) sur la position GPS actuelle */
+  const utiliserMaPosition = () => {
+    if (!navigator.geolocation) {
+      setErreurGps('Géolocalisation non supportée par votre navigateur.');
+      return;
+    }
+    setErreurGps('');
+    setGpsEnCours(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude: lat, longitude: lon } = pos.coords;
+        setFocusCible({ lat, lon, ts: Date.now() });
+        setPointA({ lat, lon, adresse: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
+        const adresse = await reverseGeocode(lat, lon);
+        setPointA((prev) => (prev ? { ...prev, adresse } : null));
+        setGpsEnCours(false);
+      },
+      () => {
+        setErreurGps('Impossible d’accéder à votre position GPS.');
+        setGpsEnCours(false);
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   };
 
   const centreInitial = pointA
@@ -324,6 +370,29 @@ function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readO
                 })}
               </div>
             )}
+
+            {/* Bouton "Utiliser ma position actuelle" (uniquement pour le départ A) */}
+            <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
+              <button
+                type="button"
+                onClick={utiliserMaPosition}
+                disabled={gpsEnCours}
+                className="btn btn-sm bg-white border shadow-sm d-inline-flex align-items-center gap-1"
+                style={{ fontSize: '0.74rem', borderRadius: '999px', padding: '3px 11px', color: '#059669', fontWeight: 600 }}
+              >
+                {gpsEnCours ? (
+                  <span className="spinner-border spinner-border-sm"></span>
+                ) : (
+                  <i className="bi bi-crosshair"></i>
+                )}
+                <span>Utiliser ma position actuelle (Départ)</span>
+              </button>
+              {erreurGps && (
+                <span className="badge bg-danger-subtle text-danger" style={{ fontSize: '0.7rem' }}>
+                  {erreurGps}
+                </span>
+              )}
+            </div>
 
             {/* Raccourcis rapides : lieux issus de l'historique des courses */}
             {raccourcis.length > 0 && (
@@ -409,6 +478,14 @@ function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readO
 
         {routeCoords.length > 1 && (
           <Polyline positions={routeCoords} pathOptions={{ color: '#2563eb', weight: 5, opacity: 0.85 }} />
+        )}
+
+        {driverLocation?.lat && driverLocation?.lon && (
+          <Marker position={[Number(driverLocation.lat), Number(driverLocation.lon)]} icon={iconeChauffeur}>
+            <Popup>
+              <div className="small fw-bold text-primary">Chauffeur en direct</div>
+            </Popup>
+          </Marker>
         )}
       </MapContainer>
 

@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CourseController;
+use App\Http\Controllers\EvaluationController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -32,6 +34,19 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/courses/{course}/statut',      [CourseController::class, 'changerStatut']);
     Route::delete('/courses/{course}',            [CourseController::class, 'destroy']);
 
-    /* Statistiques admin */
-    Route::get('/statistiques',                   [CourseController::class, 'statistiques']);
+    /* Position GPS en direct du chauffeur */
+    Route::patch('/chauffeur/position',           [CourseController::class, 'updatePosition']);
+
+    /* Statistiques & Espace Admin */
+    Route::get('/statistiques',                        [AdminController::class, 'statistiques']);
+    Route::get('/admin/chauffeurs',                    [AdminController::class, 'chauffeurs']);
+    Route::get('/admin/clients',                       [AdminController::class, 'clients']);
+    Route::patch('/admin/chauffeurs/{user}/validation',[AdminController::class, 'validerChauffeur']);
+    Route::get('/admin/tarifs',                        [AdminController::class, 'tarifs']);
+    Route::put('/admin/tarifs/{tarif}',                [AdminController::class, 'updateTarif']);
+
+    /* Évaluations */
+    Route::post('/evaluations',                        [EvaluationController::class, 'store']);
+    Route::get('/profil/evaluations',                  [EvaluationController::class, 'mesEvaluations']);
+    Route::get('/evaluations/course/{courseId}',       [EvaluationController::class, 'statusPourCourse']);
 });

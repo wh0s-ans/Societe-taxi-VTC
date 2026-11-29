@@ -22,6 +22,8 @@ class User extends Authenticatable
         'vehicule',
         'statut_validation',
         'disponible',
+        'lat',
+        'lon',
     ];
 
     protected $hidden = [

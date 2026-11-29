@@ -18,7 +18,7 @@ class CourseController extends Controller
     {
         $user = $request->user();
 
-        $query = Course::with(['client:id,name,telephone', 'chauffeur:id,name,vehicule']);
+        $query = Course::with(['client:id,name,telephone', 'chauffeur:id,name,vehicule,lat,lon']);
 
         if ($user->role === 'client') {
             $query->where('client_id', $user->id);
@@ -72,7 +72,7 @@ class CourseController extends Controller
      */
     public function show(Course $course)
     {
-        return response()->json($course->load(['client:id,name,telephone', 'chauffeur:id,name,vehicule']));
+        return response()->json($course->load(['client:id,name,telephone', 'chauffeur:id,name,vehicule,lat,lon']));
     }
 
     /**
@@ -126,7 +126,7 @@ class CourseController extends Controller
 
         $course->update($data);
 
-        return response()->json($course->load(['client:id,name,telephone', 'chauffeur:id,name,vehicule']));
+        return response()->json($course->load(['client:id,name,telephone', 'chauffeur:id,name,vehicule,lat,lon']));
     }
 
     /**
@@ -165,6 +165,24 @@ class CourseController extends Controller
         }
 
         return response()->json(['prix_estime' => $prix, 'type_vehicule' => $request->type_vehicule]);
+    }
+
+    /**
+     * Met à jour la position GPS en direct du chauffeur connecté
+     */
+    public function updatePosition(Request $request)
+    {
+        $request->validate([
+            'lat' => 'required|numeric|between:-90,90',
+            'lon' => 'required|numeric|between:-180,180',
+        ]);
+
+        $request->user()->update([
+            'lat' => $request->lat,
+            'lon' => $request->lon,
+        ]);
+
+        return response()->json(['lat' => $request->lat, 'lon' => $request->lon]);
     }
 
     /**

@@ -1,27 +1,98 @@
 import { useState } from 'react';
 import CarteCourse from './CarteCourse';
+import { calculerDistanceKm } from './CarteTrajet';
 
-// Gestionnaire de liste et filtres avec retour d'état vide soigné
-function ListeCourses({ courses, roleActuel, onChangerStatut, onSupprimer }) {
+// Gestionnaire de liste et filtres avec tri par proximité pour le chauffeur
+function ListeCourses({ courses, roleActuel, onChangerStatut, onSupprimer, driverLocation = null }) {
   const [recherche, setRecherche] = useState('');
   const [filtreStatut, setFiltreStatut] = useState('tous');
+  const [page, setPage] = useState(1);
+  const parPage = 5;
 
-  const coursesFiltrees = courses.filter((c) => {
-    const correspondRecherche =
-      c.depart.toLowerCase().includes(recherche.toLowerCase()) ||
-      c.arrivee.toLowerCase().includes(recherche.toLowerCase()) ||
-      c.nomClient.toLowerCase().includes(recherche.toLowerCase());
+  const coursesFiltrees = courses
+    .filter((c) => {
+      const nom = c.nomClient || c.client?.name || '';
+      const correspondRecherche =
+        c.depart.toLowerCase().includes(recherche.toLowerCase()) ||
+        c.arrivee.toLowerCase().includes(recherche.toLowerCase()) ||
+        nom.toLowerCase().includes(recherche.toLowerCase());
 
-    const correspondStatut =
-      filtreStatut === 'tous' ? true : c.statut === filtreStatut;
+      const correspondStatut =
+        filtreStatut === 'tous' ? true : c.statut === filtreStatut;
 
-    return correspondRecherche && correspondStatut;
-  });
+      return correspondRecherche && correspondStatut;
+    })
+    .sort((a, b) => {
+      if (roleActuel !== 'chauffeur' || !driverLocation) return 0;
+      const distA = calculerDistanceKm(driverLocation.lat, driverLocation.lon, a.depart_lat, a.depart_lon);
+      const distB = calculerDistanceKm(driverLocation.lat, driverLocation.lon, b.depart_lat, b.depart_lon);
+      if (distA === null && distB === null) return 0;
+      if (distA === null) return 1;
+      if (distB === null) return -1;
+      return distA - distB;
+    });
+
+  const exporterExcel = () => {
+    const entetes = ['ID', 'Client', 'Départ', 'Arrivée', 'Distance (km)', 'Prix (DH)', 'Statut'];
+    const lignes = coursesFiltrees.map((c) => [
+      c.id,
+      c.nomClient || c.client?.name || 'Client',
+      c.depart,
+      c.arrivee,
+      c.distance,
+      c.prix,
+      c.statut,
+    ]);
+    const contenu = [entetes, ...lignes]
+      .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';'))
+      .join('\n');
+    const blob = new Blob(['\uFEFF' + contenu], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'courses-chauffeur.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const totalTerminees = courses.filter((c) => c.statut === 'Terminée').length;
+  const revenusChauffeur = courses
+    .filter((c) => c.statut === 'Terminée')
+    .reduce((acc, c) => acc + Number(c.prix || 0), 0);
 
   return (
     <div>
+      {/* Mini statistiques chauffeur */}
+      {roleActuel === 'chauffeur' && (
+        <div className="row g-2 mb-3">
+          <div className="col-6">
+            <div className="ui-card p-2.5 px-3">
+              <div className="small text-secondary">Courses terminées</div>
+              <div className="fw-bold fs-5 text-dark">{totalTerminees}</div>
+            </div>
+          </div>
+          <div className="col-6">
+            <div className="ui-card p-2.5 px-3">
+              <div className="small text-secondary">Revenus gagnés</div>
+              <div className="fw-bold fs-5 text-success">{revenusChauffeur} DH</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Panneau de recherche & Filtres horizontaux */}
       <div className="ui-card p-3 mb-3">
+        <div className="d-flex justify-content-between align-items-center mb-2">
+          <span className="small fw-semibold text-secondary">Filtrer & Exporter</span>
+          <div className="d-flex gap-1">
+            <button type="button" className="btn btn-sm btn-outline-success" style={{ fontSize: '0.74rem' }} onClick={exporterExcel}>
+              <i className="bi bi-file-earmark-excel me-1"></i>Excel
+            </button>
+            <button type="button" className="btn btn-sm btn-outline-dark" style={{ fontSize: '0.74rem' }} onClick={() => window.print()}>
+              <i className="bi bi-file-earmark-pdf me-1"></i>PDF
+            </button>
+          </div>
+        </div>
         <div className="input-group mb-2.5">
           <span className="input-group-text bg-white border-end-0 text-secondary">
             <i className="bi bi-search"></i>
@@ -79,15 +150,44 @@ function ListeCourses({ courses, roleActuel, onChangerStatut, onSupprimer }) {
           </p>
         </div>
       ) : (
-        coursesFiltrees.map((course) => (
-          <CarteCourse
-            key={course.id}
-            course={course}
-            roleActuel={roleActuel}
-            onChangerStatut={onChangerStatut}
-            onSupprimer={onSupprimer}
-          />
-        ))
+        <>
+          {coursesFiltrees.slice((page - 1) * parPage, page * parPage).map((course) => (
+            <CarteCourse
+              key={course.id}
+              course={course}
+              roleActuel={roleActuel}
+              onChangerStatut={onChangerStatut}
+              onSupprimer={onSupprimer}
+              driverLocation={driverLocation}
+            />
+          ))}
+
+          {coursesFiltrees.length > parPage && (
+            <div className="d-flex align-items-center justify-content-between pt-2">
+              <span className="small text-secondary">
+                Page {page} / {Math.ceil(coursesFiltrees.length / parPage)}
+              </span>
+              <div className="btn-group btn-group-sm">
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  disabled={page === 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  Précédent
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  disabled={page >= Math.ceil(coursesFiltrees.length / parPage)}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Suivant
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

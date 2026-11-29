@@ -1,9 +1,14 @@
 import { useState, useEffect } from 'react';
-import Navbar from './components/Navbar';
 import ListeCourses from './components/ListeCourses';
+import CourseChauffeurActive from './components/CourseChauffeurActive';
 import AuthPage from './pages/AuthPage';
 import PassagerPage from './pages/PassagerPage';
+import AdminPage from './pages/AdminPage';
+import ProfilPage from './pages/ProfilPage';
+import EvaluationModal from './components/EvaluationModal';
+import AppSidebar from './components/AppSidebar';
 import GestionCoursesService from './services/GestionCoursesService';
+import { calculerDistanceKm } from './components/CarteTrajet';
 import Course from './models/Course';
 import './index.css';
 
@@ -17,6 +22,9 @@ function App() {
 
   const [courses, setCourses] = useState([]);
   const [message, setMessage] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
+  const [pageChauffeur, setPageChauffeur] = useState('disponibles'); // disponibles | mes-courses | profil
+  const [evalModal, setEvalModal] = useState(null); // { course, evalue } | null
 
   // Charger les courses si l'utilisateur est authentifié
   useEffect(() => {
@@ -25,19 +33,33 @@ function App() {
     }
   }, [utilisateur]);
 
-  // Récupération des courses depuis Laravel ou fallback de démo
+  // Suivi GPS en direct du chauffeur + envoi périodique vers Laravel
+  useEffect(() => {
+    if (utilisateur?.role !== 'chauffeur' || !navigator.geolocation) return undefined;
+
+    const envoyerPosition = (pos) => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      setDriverLocation({ lat, lon });
+      GestionCoursesService.updatePosition(lat, lon).catch(() => {});
+    };
+
+    navigator.geolocation.getCurrentPosition(envoyerPosition, () => {}, { enableHighAccuracy: true });
+    const watchId = navigator.geolocation.watchPosition(envoyerPosition, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 4000,
+    });
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [utilisateur?.role]);
+
+  // Récupération des courses depuis Laravel
   const chargerCourses = async () => {
     try {
       const data = await GestionCoursesService.getToutesCourses();
       setCourses(data);
     } catch {
-      setCourses([
-        new Course(1, 'Marina Agadir', 'Souk El Had', 6, 35, 'Standard', 'Sara Alami', '0698765432', 'En attente'),
-        new Course(2, 'Aéroport Agadir Al Massira', 'Taghazout Bay', 42, 280, 'Confort', 'Mehdi Benali', '0612345678', 'En cours', new Date().toISOString(), {
-          nom: 'Karim Tazi',
-          vehicule: 'Dacia Logan - Blanche (12345-A-33)',
-        }),
-      ]);
+      setCourses([]);
+      afficherNotification('Impossible de charger les courses depuis le serveur.', 'danger');
     }
   };
 
@@ -117,12 +139,58 @@ function App() {
     afficherNotification('Course annulée.', 'warning');
   };
 
+  // Fin de course automatique côté chauffeur : zone d'arrivée (<= 150m) ou temps estimé écoulé
+  useEffect(() => {
+    if (utilisateur?.role !== 'chauffeur') return undefined;
+    const courseEnCours = courses.find((c) => c.statut === 'En cours');
+    if (!courseEnCours) return undefined;
+
+    // 1. Vérification par zone d'arrivée (rayon de 150m autour de B)
+    if (driverLocation && courseEnCours.arrivee_lat && courseEnCours.arrivee_lon) {
+      const distRestante = calculerDistanceKm(
+        driverLocation.lat,
+        driverLocation.lon,
+        courseEnCours.arrivee_lat,
+        courseEnCours.arrivee_lon
+      );
+      if (distRestante !== null && distRestante <= 0.15) {
+        handleChangerStatut(courseEnCours.id, 'Terminée');
+        // Proposer l'évaluation du passager
+        if (courseEnCours.client_id) {
+          setEvalModal({
+            course: courseEnCours,
+            evalue: { id: courseEnCours.client_id, nom: courseEnCours.nomClient, role: 'passager' },
+          });
+        }
+        return undefined;
+      }
+    }
+
+    // 2. Fallback par temps estimé (~2 min par km, minimum 1 min)
+    const dureeMs = Math.max(1, Math.round((Number(courseEnCours.distance) || 5) * 2)) * 60 * 1000;
+    const timer = setTimeout(() => {
+      handleChangerStatut(courseEnCours.id, 'Terminée');
+      if (courseEnCours.client_id) {
+        setEvalModal({
+          course: courseEnCours,
+          evalue: { id: courseEnCours.client_id, nom: courseEnCours.nomClient, role: 'passager' },
+        });
+      }
+    }, dureeMs);
+
+    return () => clearTimeout(timer);
+  }, [courses, driverLocation, utilisateur?.role]);
+
   // SI NON AUTHENTIFIÉ : Afficher le Split-Layout immersif Welcome / Login / Register
   if (!utilisateur) {
     return <AuthPage onLoginSuccess={handleLoginSuccess} />;
   }
 
   // SI AUTHENTIFIÉ : Afficher l'application VTC adaptée au rôle
+  if (utilisateur.role === 'admin') {
+    return <AdminPage utilisateur={utilisateur} onDeconnexion={handleDeconnexion} />;
+  }
+
   const estChauffeur = utilisateur.role === 'chauffeur';
 
   // Vue Passager : flux inDrive complet (formulaire → attente → course)
@@ -130,32 +198,76 @@ function App() {
     return <PassagerPage utilisateur={utilisateur} onDeconnexion={handleDeconnexion} />;
   }
 
-  // Vue Chauffeur : liste des courses disponibles + assignées
+  const coursesDisponibles = courses.filter((c) => c.statut === 'En attente');
+  const courseActiveChauffeur = courses.find((c) => c.statut === 'Acceptée' || c.statut === 'En cours');
+  const mesCoursesChauffeur = courses.filter((c) => c.statut === 'Terminée' || c.statut === 'Annulée');
+  const coursesAffichees = pageChauffeur === 'disponibles' ? coursesDisponibles : mesCoursesChauffeur;
+
+  const handleAnnulerChauffeur = async (id) => {
+    if (!window.confirm('Voulez-vous vraiment annuler cette course ?')) return;
+    await handleChangerStatut(id, 'Annulée');
+    setPageChauffeur('disponibles');
+  };
+
+  // Vue Chauffeur : sidebar + liste des courses disponibles / assignées
   return (
-    <div className="min-vh-100 d-flex flex-column bg-light">
-      <Navbar utilisateur={utilisateur} onDeconnexion={handleDeconnexion} />
-
-      <main className="container py-4 flex-grow-1" style={{ maxWidth: '800px' }}>
-        {message && (
-          <div className={`alert alert-${message.type} alert-dismissible fade show rounded-4 shadow-sm mb-4`} role="alert">
-            <i className="bi bi-info-circle-fill me-2"></i>
-            {message.texte}
-          </div>
-        )}
-
-        <div className="d-flex justify-content-between align-items-center mb-3">
-          <h5 className="fw-bold mb-0">Courses disponibles & assignées</h5>
-          <span className="badge bg-secondary rounded-pill">{courses.length}</span>
-        </div>
-
-        <ListeCourses
-          courses={courses}
-          roleActuel={utilisateur.role}
-          onChangerStatut={handleChangerStatut}
-          onSupprimer={handleSupprimer}
+    <AppSidebar
+      utilisateur={utilisateur}
+      roleLabel="Chauffeur"
+      items={[
+        { id: 'disponibles', label: 'Courses disponibles', icone: 'bi-broadcast', badge: coursesDisponibles.length },
+        { id: 'mes-courses', label: 'Mes courses',         icone: 'bi-car-front', badge: mesCoursesChauffeur.length },
+        { id: 'profil',      label: 'Mon profil',          icone: 'bi-person-circle' },
+      ]}
+      actif={pageChauffeur}
+      onSelect={setPageChauffeur}
+      onDeconnexion={handleDeconnexion}
+    >
+      {/* Modal évaluation post-course */}
+      {evalModal && (
+        <EvaluationModal
+          course={evalModal.course}
+          evalue={evalModal.evalue}
+          onClose={() => setEvalModal(null)}
+          onSuccess={() => setEvalModal(null)}
         />
-      </main>
-    </div>
+      )}
+
+      {pageChauffeur === 'profil' ? (
+        <ProfilPage utilisateur={utilisateur} />
+      ) : courseActiveChauffeur ? (
+        <CourseChauffeurActive
+          course={courseActiveChauffeur}
+          driverLocation={driverLocation}
+          onChangerStatut={handleChangerStatut}
+          onAnnuler={handleAnnulerChauffeur}
+        />
+      ) : (
+        <main className="container py-4 flex-grow-1" style={{ maxWidth: '860px' }}>
+          {message && (
+            <div className={`alert alert-${message.type} alert-dismissible fade show rounded-4 shadow-sm mb-4`} role="alert">
+              <i className="bi bi-info-circle-fill me-2"></i>
+              {message.texte}
+            </div>
+          )}
+
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <h5 className="fw-bold mb-0">
+              {pageChauffeur === 'disponibles' ? 'Courses disponibles à proximité' : 'Mes courses assignées & terminées'}
+            </h5>
+            <span className="badge bg-secondary rounded-pill">{coursesAffichees.length}</span>
+          </div>
+
+          <ListeCourses
+            courses={coursesAffichees}
+            roleActuel={utilisateur.role}
+            onChangerStatut={handleChangerStatut}
+            onSupprimer={handleSupprimer}
+            driverLocation={driverLocation}
+          />
+        </main>
+      )}
+    </AppSidebar>
   );
 }
 

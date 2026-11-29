@@ -55,5 +55,18 @@ class DatabaseSeeder extends Seeder
                 'disponible'         => true,
             ]
         );
+        /* ── Compte admin de test ── */
+        User::firstOrCreate(
+            ['username' => 'admin'],
+            [
+                'name'              => 'Administrateur VTC',
+                'username'          => 'admin',
+                'email'             => 'admin@vtcexpress.local',
+                'password'          => Hash::make('password'),
+                'role'              => 'admin',
+                'telephone'         => '0600000001',
+                'statut_validation' => 'valide',
+            ]
+        );
     }
 }

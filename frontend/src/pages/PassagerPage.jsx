@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import Course from '../models/Course';
 import GestionCoursesService from '../services/GestionCoursesService';
-import CasablancaMap from '../components/CasablancaMap';
+import CasablancaMap from '../components/CarteTrajet';
+import AppSidebar from '../components/AppSidebar';
+import ProfilPage from './ProfilPage';
+import EvaluationModal from '../components/EvaluationModal';
 
 /* Catégories de véhicules avec icônes vectorielles et délai estimé */
 const TYPES_VEHICULE = [
@@ -136,6 +139,33 @@ function FormulaireCourse({
   const [prixOffre, setPrixOffre] = useState(35);
   const [calculEnCours, setCalculEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
+  const [rechercheHist, setRechercheHist] = useState('');
+  const [filtreHist, setFiltreHist] = useState('tous');
+  const [pageHist, setPageHist] = useState(1);
+  const parPageHist = 4;
+
+  const exporterExcelPassager = (liste) => {
+    const entetes = ['ID', 'Départ', 'Arrivée', 'Distance (km)', 'Prix (DH)', 'Véhicule', 'Statut'];
+    const lignes = liste.map((c) => [
+      c.id,
+      c.depart,
+      c.arrivee,
+      c.distance,
+      c.prix,
+      c.type_vehicule || c.typeVehicule || 'Standard',
+      c.statut,
+    ]);
+    const contenu = [entetes, ...lignes]
+      .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';'))
+      .join('\n');
+    const blob = new Blob(['\uFEFF' + contenu], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mes-courses.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   /* Réception de l'itinéraire OSRM + adresses Nominatim depuis CasablancaMap */
   const handleRouteChange = useCallback((route) => {
@@ -207,6 +237,17 @@ function FormulaireCourse({
   const pret = Boolean(depart.trim() && destination.trim() && distance);
   const prenom = utilisateur?.nom?.split(' ')[0] || utilisateur?.username || 'Passager';
 
+  const coursesHistFiltrees = coursesHistorique.filter((c) => {
+    const okStatut = filtreHist === 'tous' ? true : c.statut === filtreHist;
+    const q = rechercheHist.toLowerCase();
+    const okSearch = !q || (c.depart || '').toLowerCase().includes(q) || (c.arrivee || '').toLowerCase().includes(q);
+    return okStatut && okSearch;
+  });
+
+  const totalDepense = coursesHistorique
+    .filter((c) => c.statut === 'Terminée')
+    .reduce((acc, c) => acc + Number(c.prix || 0), 0);
+
   /* Extraction des lieux uniques avec coordonnées GPS depuis l'historique des courses */
   const lieuxRecents = [];
   const dejaVus = new Set();
@@ -229,21 +270,17 @@ function FormulaireCourse({
   }
 
   return (
-    <div className="container-fluid px-3 px-lg-4 py-4 passager-animate-in" style={{ maxWidth: '1120px' }}>
-      <div className="row g-4 align-items-start">
+    <div className="container-fluid px-3 px-lg-4 py-4 passager-animate-in" style={{ maxWidth: '820px' }}>
+      <div className="mb-3">
+        <h1 className="font-display fw-bold mb-1" style={{ fontSize: '1.55rem', color: '#0a0f1a' }}>
+          Commander un trajet, {prenom}
+        </h1>
+        <p className="mb-0 small" style={{ color: '#525e70' }}>
+          Cliquez sur la carte pour placer le départ (A) et l'arrivée (B), puis négociez votre tarif.
+        </p>
+      </div>
 
-        {/* Colonne Principale : Carte Casablanca + négociation */}
-        <div className="col-12 col-lg-7">
-          <div className="mb-3">
-            <h1 className="font-display fw-bold mb-1" style={{ fontSize: '1.55rem', color: '#0a0f1a' }}>
-              Commander un trajet, {prenom}
-            </h1>
-            <p className="mb-0 small" style={{ color: '#525e70' }}>
-              Cliquez sur la carte de Casablanca pour placer le départ (A) et l'arrivée (B), puis négociez votre tarif.
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="passager-panel p-3 p-sm-4">
+      <form onSubmit={handleSubmit} className="passager-panel p-3 p-sm-4">
             {/* 1. Carte interactive (Photon + Nominatim + OSRM) */}
             <div className="mb-3">
               <CasablancaMap onRouteChange={handleRouteChange} raccourcis={lieuxRecents} height="360px" />
@@ -434,21 +471,113 @@ function FormulaireCourse({
               )}
             </button>
           </form>
-        </div>
+    </div>
+  );
+}
 
-        {/* Colonne Secondaire : Historique & courses actives (API Laravel) */}
-        <div className="col-12 col-lg-5">
-          <div className="passager-panel overflow-hidden">
-            <div className="px-3 py-3 d-flex align-items-center justify-content-between" style={{ borderBottom: '1px solid #e5e7eb' }}>
-              <div className="d-flex align-items-center gap-2">
-                <i className="bi bi-clock-history" style={{ color: '#0a0f1a' }}></i>
-                <h2 className="font-display fw-semibold mb-0" style={{ fontSize: '0.98rem', color: '#0a0f1a' }}>
-                  Mes courses
-                </h2>
+/* ─── Page dédiée : Mes courses (Sidebar → Mes courses) ────────────── */
+function MesCoursesPage({ coursesHistorique, chargementHistorique, onAnnulerHistorique }) {
+  const [rechercheHist, setRechercheHist] = useState('');
+  const [filtreHist, setFiltreHist] = useState('tous');
+  const [pageHist, setPageHist] = useState(1);
+  const parPageHist = 6;
+
+  const exporterExcelPassager = (liste) => {
+    const entetes = ['ID', 'Départ', 'Arrivée', 'Distance (km)', 'Prix (DH)', 'Véhicule', 'Statut'];
+    const lignes = liste.map((c) => [
+      c.id,
+      c.depart,
+      c.arrivee,
+      c.distance,
+      c.prix,
+      c.type_vehicule || c.typeVehicule || 'Standard',
+      c.statut,
+    ]);
+    const contenu = [entetes, ...lignes]
+      .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';'))
+      .join('\n');
+    const blob = new Blob(['\uFEFF' + contenu], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mes-courses.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const coursesHistFiltrees = coursesHistorique.filter((c) => {
+    const okStatut = filtreHist === 'tous' ? true : c.statut === filtreHist;
+    const q = rechercheHist.toLowerCase();
+    const okSearch = !q || (c.depart || '').toLowerCase().includes(q) || (c.arrivee || '').toLowerCase().includes(q);
+    return okStatut && okSearch;
+  });
+
+  const totalDepense = coursesHistorique
+    .filter((c) => c.statut === 'Terminée')
+    .reduce((acc, c) => acc + Number(c.prix || 0), 0);
+
+  return (
+    <div className="container-fluid px-3 px-lg-4 py-4 passager-animate-in" style={{ maxWidth: '920px' }}>
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+          <h1 className="font-display fw-bold mb-1" style={{ fontSize: '1.5rem', color: '#0a0f1a' }}>
+            Mes courses
+          </h1>
+          <p className="mb-0 small" style={{ color: '#525e70' }}>
+            {coursesHistorique.length} trajet(s) · Total dépensé : <strong>{totalDepense} DH</strong>
+          </p>
+        </div>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-success"
+            style={{ fontSize: '0.78rem', borderRadius: '8px' }}
+            onClick={() => exporterExcelPassager(coursesHistFiltrees)}
+          >
+            <i className="bi bi-file-earmark-excel me-1"></i>Excel
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-dark"
+            style={{ fontSize: '0.78rem', borderRadius: '8px' }}
+            onClick={() => window.print()}
+          >
+            <i className="bi bi-file-earmark-pdf me-1"></i>PDF
+          </button>
+        </div>
+      </div>
+
+      <div className="passager-panel overflow-hidden">
+
+            {/* Recherche & Filtres */}
+            <div className="px-3 py-2" style={{ borderBottom: '1px solid #f1f5f9', background: '#f8fafc' }}>
+              <input
+                type="text"
+                className="form-control form-control-sm mb-2"
+                placeholder="Rechercher un trajet..."
+                value={rechercheHist}
+                onChange={(e) => { setRechercheHist(e.target.value); setPageHist(1); }}
+              />
+              <div className="d-flex gap-1 overflow-auto">
+                {['tous', 'En attente', 'En cours', 'Terminée', 'Annulée'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setFiltreHist(st); setPageHist(1); }}
+                    className="btn btn-sm text-nowrap"
+                    style={{
+                      fontSize: '0.7rem',
+                      borderRadius: '6px',
+                      padding: '2px 8px',
+                      background: filtreHist === st ? '#0a0f1a' : '#ffffff',
+                      color: filtreHist === st ? '#ffffff' : '#475569',
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    {st === 'tous' ? 'Toutes' : st}
+                  </button>
+                ))}
               </div>
-              <span className="font-mono-label small px-2 py-0" style={{ background: '#f1f5f9', borderRadius: '6px', color: '#475569', fontSize: '0.74rem' }}>
-                {coursesHistorique.length}
-              </span>
             </div>
 
             {chargementHistorique ? (
@@ -456,7 +585,7 @@ function FormulaireCourse({
                 <span className="spinner-border spinner-border-sm me-2"></span>
                 Chargement de vos trajets...
               </div>
-            ) : coursesHistorique.length === 0 ? (
+            ) : coursesHistFiltrees.length === 0 ? (
               <div className="p-4 text-center">
                 <div
                   className="d-inline-flex align-items-center justify-content-center mb-2"
@@ -464,14 +593,14 @@ function FormulaireCourse({
                 >
                   <i className="bi bi-compass"></i>
                 </div>
-                <div className="small fw-medium" style={{ color: '#0a0f1a' }}>Aucune course enregistrée</div>
+                <div className="small fw-medium" style={{ color: '#0a0f1a' }}>Aucune course trouvée</div>
                 <div className="small mt-1" style={{ color: '#64748b', fontSize: '0.78rem' }}>
-                  Vos demandes et trajets terminés apparaîtront ici.
+                  Vos demandes et trajets apparaîtront ici.
                 </div>
               </div>
             ) : (
               <div>
-                {coursesHistorique.slice(0, 6).map((c, idx) => (
+                {coursesHistFiltrees.slice((pageHist - 1) * parPageHist, pageHist * parPageHist).map((c, idx) => (
                   <div
                     key={c.id}
                     className="p-3"
@@ -510,18 +639,26 @@ function FormulaireCourse({
                     </div>
                   </div>
                 ))}
+                {coursesHistFiltrees.length > parPageHist && (
+                  <div className="px-3 py-2 d-flex align-items-center justify-content-between border-top small">
+                    <span className="text-secondary">
+                      Page {pageHist} / {Math.ceil(coursesHistFiltrees.length / parPageHist)}
+                    </span>
+                    <div className="btn-group btn-group-sm">
+                      <button type="button" className="btn btn-outline-secondary" disabled={pageHist === 1} onClick={() => setPageHist((p) => p - 1)}>Précédent</button>
+                      <button type="button" className="btn btn-outline-secondary" disabled={pageHist >= Math.ceil(coursesHistFiltrees.length / parPageHist)} onClick={() => setPageHist((p) => p + 1)}>Suivant</button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
-        </div>
-
-      </div>
     </div>
   );
 }
 
 /* ─── Étape 2 : Attente de réponse d'un chauffeur (Light) ──────────── */
-function AttenteChauf({ course, onAjusterOffre, onAnnuler, onSimulerAcceptation }) {
+function AttenteChauf({ course, onAjusterOffre, onAnnuler }) {
   const [secondes, setSecondes] = useState(0);
 
   useEffect(() => {
@@ -610,33 +747,32 @@ function AttenteChauf({ course, onAjusterOffre, onAnnuler, onSimulerAcceptation 
             Annuler
           </button>
         </div>
-
-        <button
-          type="button"
-          className="btn btn-link btn-sm text-decoration-none p-0"
-          style={{ color: '#64748b', fontSize: '0.78rem' }}
-          onClick={onSimulerAcceptation}
-        >
-          Simuler l'acceptation d'un chauffeur →
-        </button>
       </div>
     </div>
   );
 }
 
 /* ─── Étape 3 : Chauffeur assigné & course en cours (Light) ─────────── */
-function CourseEnCours({ course, chauffeur, onTerminer }) {
-  const [statut, setStatut] = useState('chauffeur_en_route');
+function CourseEnCours({ course, chauffeur, onAnnuler }) {
+  const [statutLocal, setStatutLocal] = useState('chauffeur_en_route');
+  const statut =
+    course.statut === 'En cours'
+      ? 'en_cours'
+      : course.statut === 'Acceptée'
+        ? 'chauffeur_en_route'
+        : statutLocal;
 
   const ETAPES = {
-    chauffeur_en_route: { label: 'Chauffeur en route',  sousTitre: 'Arrivée estimée dans 3 min', badge: 'badge-status-acceptee' },
+    chauffeur_en_route: { label: 'Chauffeur en route',  sousTitre: 'Votre chauffeur arrive vers votre point de départ', badge: 'badge-status-acceptee' },
     arrive:             { label: 'Chauffeur arrivé',    sousTitre: 'Votre chauffeur vous attend au point de départ', badge: 'badge-status-attente' },
-    en_cours:           { label: 'Course en cours',     sousTitre: 'Trajet vers votre destination', badge: 'badge-status-cours' },
+    en_cours:           { label: 'Course en cours',     sousTitre: 'Trajet en cours — fin automatique à l’arrivée', badge: 'badge-status-cours' },
   };
 
   const etape = ETAPES[statut];
   const cles = Object.keys(ETAPES);
   const indexActuel = cles.indexOf(statut);
+  const aCarte = Boolean(course.depart_lat && course.depart_lon && course.arrivee_lat && course.arrivee_lon);
+  const driverLocation = chauffeur?.lat && chauffeur?.lon ? { lat: chauffeur.lat, lon: chauffeur.lon } : null;
 
   return (
     <div
@@ -706,6 +842,13 @@ function CourseEnCours({ course, chauffeur, onTerminer }) {
           </div>
         </div>
 
+        {/* Carte de suivi en direct (Chauffeur + A -> B) */}
+        {aCarte && (
+          <div className="mb-3">
+            <CasablancaMap readOnlyRoute={course} driverLocation={driverLocation} height="220px" />
+          </div>
+        )}
+
         {/* Détails trajet */}
         <div className="p-3 mb-4" style={{ border: '1px solid #e5e7eb', borderRadius: '12px' }}>
           <div className="d-flex justify-content-between align-items-center mb-2">
@@ -721,23 +864,27 @@ function CourseEnCours({ course, chauffeur, onTerminer }) {
         </div>
 
         {/* Contrôles */}
-        {statut !== 'en_cours' ? (
+        {statut === 'chauffeur_en_route' && onAnnuler && (
           <button
             type="button"
-            className="btn w-100 py-2.5 fw-semibold"
-            style={{ background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#0a0f1a', borderRadius: '10px' }}
-            onClick={() => setStatut(statut === 'chauffeur_en_route' ? 'arrive' : 'en_cours')}
+            className="btn w-100 py-2 fw-semibold"
+            style={{
+              background: '#ffffff',
+              border: '1px solid #fecaca',
+              color: '#dc2626',
+              borderRadius: '10px',
+            }}
+            onClick={onAnnuler}
           >
-            Passer à l'étape suivante →
+            <i className="bi bi-x-circle me-1"></i>
+            Annuler la course
           </button>
-        ) : (
-          <button
-            type="button"
-            className="passager-cta w-100 py-3"
-            onClick={onTerminer}
-          >
-            <i className="bi bi-check2-circle me-2"></i>Terminer la course
-          </button>
+        )}
+        {statut === 'en_cours' && (
+          <div className="text-center small py-2" style={{ color: '#047857', background: 'rgba(0, 200, 100, 0.08)', borderRadius: '10px' }}>
+            <i className="bi bi-geo-alt-fill me-1"></i>
+            La course se terminera automatiquement à l'arrivée.
+          </div>
         )}
       </div>
     </div>
@@ -748,11 +895,7 @@ function CourseEnCours({ course, chauffeur, onTerminer }) {
 function PassagerPage({ utilisateur, onDeconnexion }) {
   const [etape, setEtape] = useState('formulaire'); // formulaire | attente | course
   const [courseActive, setCourseActive] = useState(null);
-  const [chauffeurAssigne, setChauffeurAssigne] = useState({
-    nom: 'Karim Tazi',
-    vehicule: 'Dacia Logan · 12345-A-1',
-    note: 4.9,
-  });
+  const [chauffeurAssigne, setChauffeurAssigne] = useState(null);
   const [coursesHistorique, setCoursesHistorique] = useState([]);
   const [chargementHistorique, setChargementHistorique] = useState(true);
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
@@ -773,23 +916,44 @@ function PassagerPage({ utilisateur, onDeconnexion }) {
     chargerHistorique();
   }, [chargerHistorique]);
 
-  /* Polling toutes les 3s pendant l'attente pour détecter l'acceptation réelle par un chauffeur */
+  /* Polling toutes les 3s pendant l'attente et la course pour suivre le chauffeur en direct */
   useEffect(() => {
-    if (etape !== 'attente' || !courseActive?.id) return undefined;
+    if ((etape !== 'attente' && etape !== 'course') || !courseActive?.id) return undefined;
 
     const interval = setInterval(async () => {
       try {
         const maj = await GestionCoursesService.getCourseParId(courseActive.id);
+        if (maj?.chauffeur) {
+          setChauffeurAssigne({
+            nom: maj.chauffeur.name || maj.chauffeur.nom || 'Chauffeur Partenaire',
+            vehicule: maj.chauffeur.vehicule || 'Véhicule VTC',
+            lat: maj.chauffeur.lat,
+            lon: maj.chauffeur.lon,
+            note: 4.9,
+          });
+        }
         if (maj?.statut === 'Acceptée' || maj?.statut === 'En cours') {
-          if (maj.chauffeur) {
-            setChauffeurAssigne({
-              nom: maj.chauffeur.name || maj.chauffeur.nom || 'Chauffeur Partenaire',
-              vehicule: maj.chauffeur.vehicule || 'Véhicule VTC',
-              note: 4.9,
+          setCourseActive(maj);
+          if (etape === 'attente') setEtape('course');
+        } else if (maj?.statut === 'Terminée') {
+          if (maj.chauffeur_id || maj.chauffeur?.id) {
+            setEvalModal({
+              course: maj,
+              evalue: {
+                id: maj.chauffeur_id || maj.chauffeur?.id,
+                nom: maj.chauffeur?.name || maj.chauffeur?.nom || maj.chauffeur?.username,
+                username: maj.chauffeur?.username,
+                role: 'chauffeur',
+              },
             });
           }
-          setCourseActive(maj);
-          setEtape('course');
+          setCourseActive(null);
+          setEtape('formulaire');
+          chargerHistorique();
+        } else if (maj?.statut === 'Annulée') {
+          setCourseActive(null);
+          setEtape('formulaire');
+          chargerHistorique();
         }
       } catch {
         // Silencieux si hors ligne
@@ -797,7 +961,7 @@ function PassagerPage({ utilisateur, onDeconnexion }) {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [etape, courseActive?.id]);
+  }, [etape, courseActive?.id, chargerHistorique]);
 
   /* Création de la course via API Laravel + bascule en attente */
   const handleValiderCourse = async (donnees) => {
@@ -816,12 +980,11 @@ function PassagerPage({ utilisateur, onDeconnexion }) {
       });
       setCourseActive(creee);
       chargerHistorique();
+      setEtape('attente');
     } catch {
-      // Fallback local si le backend est inaccessible
-      setCourseActive({ ...donnees, arrivee: donnees.destination, id: null });
+      alert('Impossible d\'envoyer la demande de course. Vérifiez que le serveur est bien démarré.');
     } finally {
       setEnvoiEnCours(false);
-      setEtape('attente');
     }
   };
 
@@ -871,38 +1034,76 @@ function PassagerPage({ utilisateur, onDeconnexion }) {
     chargerHistorique();
   };
 
-  return (
-    <div className="passager-shell">
-      <NavbarLight utilisateur={utilisateur} onDeconnexion={onDeconnexion} />
+  const [pageSide, setPageSide] = useState('commander'); // commander | historique | profil
+  const [evalModal, setEvalModal] = useState(null); // { course, evalue } ou null
 
-      {etape === 'formulaire' && (
-        <FormulaireCourse
-          utilisateur={utilisateur}
+  const navItems = [
+    { id: 'commander',  label: 'Commander',   icone: 'bi-geo-alt' },
+    { id: 'historique', label: 'Mes courses', icone: 'bi-clock-history', badge: coursesHistorique.length },
+    { id: 'profil',     label: 'Mon profil',  icone: 'bi-person-circle' },
+  ];
+
+  return (
+    <AppSidebar
+      utilisateur={utilisateur}
+      roleLabel="Passager"
+      items={navItems}
+      actif={pageSide}
+      onSelect={(id) => {
+        setPageSide(id);
+        if (id === 'historique' && etape !== 'formulaire') setEtape('formulaire');
+      }}
+      onDeconnexion={onDeconnexion}
+    >
+      {/* Modal évaluation post-course */}
+      {evalModal && (
+        <EvaluationModal
+          course={evalModal.course}
+          evalue={evalModal.evalue}
+          onClose={() => setEvalModal(null)}
+          onSuccess={() => setEvalModal(null)}
+        />
+      )}
+
+      {pageSide === 'profil' ? (
+        <ProfilPage utilisateur={utilisateur} />
+      ) : pageSide === 'historique' ? (
+        <MesCoursesPage
           coursesHistorique={coursesHistorique}
           chargementHistorique={chargementHistorique}
-          onValider={handleValiderCourse}
           onAnnulerHistorique={handleAnnulerHistorique}
-          envoiEnCours={envoiEnCours}
         />
-      )}
+      ) : (
+        <>
+          {etape === 'formulaire' && (
+            <FormulaireCourse
+              utilisateur={utilisateur}
+              coursesHistorique={coursesHistorique}
+              chargementHistorique={chargementHistorique}
+              onValider={handleValiderCourse}
+              onAnnulerHistorique={handleAnnulerHistorique}
+              envoiEnCours={envoiEnCours}
+            />
+          )}
 
-      {etape === 'attente' && courseActive && (
-        <AttenteChauf
-          course={courseActive}
-          onAjusterOffre={handleAjusterOffre}
-          onAnnuler={handleAnnuler}
-          onSimulerAcceptation={() => setEtape('course')}
-        />
-      )}
+          {etape === 'attente' && courseActive && (
+            <AttenteChauf
+              course={courseActive}
+              onAjusterOffre={handleAjusterOffre}
+              onAnnuler={handleAnnuler}
+            />
+          )}
 
-      {etape === 'course' && courseActive && (
-        <CourseEnCours
-          course={courseActive}
-          chauffeur={chauffeurAssigne}
-          onTerminer={handleTerminerCourse}
-        />
+          {etape === 'course' && courseActive && (
+            <CourseEnCours
+              course={courseActive}
+              chauffeur={chauffeurAssigne}
+              onAnnuler={handleAnnuler}
+            />
+          )}
+        </>
       )}
-    </div>
+    </AppSidebar>
   );
 }
 
