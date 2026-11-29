@@ -46,9 +46,10 @@ export default function CourseChauffeurActive({
         </div>
       </div>
 
-      {/* Carte itinéraire */}
+      {/* Carte itinéraire (1er: vers client, 2ème: vers arrivée) */}
       <div className="passager-panel p-2 mb-3">
         <CarteTrajet
+          key={course.statut}
           modeLectureSeule
           departInitial={
             departLat && departLon

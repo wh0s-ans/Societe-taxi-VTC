@@ -90,7 +90,7 @@ function CarteCourse({ course, roleActuel, onChangerStatut, onSupprimer, driverL
         </div>
       )}
 
-      {aCoordonnees && (
+      {aCoordonnees && roleActuel !== 'chauffeur' && (
         <div className="mb-3">
           <button
             type="button"
