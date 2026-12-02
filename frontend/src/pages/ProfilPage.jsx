@@ -117,7 +117,7 @@ function InfoRow({ icone, label, value }) {
 
 /* ── Carte d'une évaluation reçue ───────────────────────────────────── */
 function CarteEvaluation({ ev }) {
-  const auteur = ev.evaluateur?.nom || ev.evaluateur?.username || 'Anonyme';
+  const auteur = ev.evaluateur?.name || ev.evaluateur?.nom || ev.evaluateur?.username || 'Anonyme';
   const date   = ev.created_at
     ? new Date(ev.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })
     : '';

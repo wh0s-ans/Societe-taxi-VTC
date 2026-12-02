@@ -125,6 +125,17 @@ function App() {
       );
     }
     afficherNotification(`Course mise à jour : Statut "${nouveauStatut}"`);
+
+    if (nouveauStatut === 'Terminée') {
+      const c = courses.find((item) => item.id === id);
+      const clientId = c?.client_id || c?.client?.id;
+      if (clientId) {
+        setEvalModal({
+          course: c,
+          evalue: { id: clientId, nom: c.nomClient || c.client?.name || 'Client', role: 'passager' },
+        });
+      }
+    }
   };
 
   const handleSupprimer = async (id) => {

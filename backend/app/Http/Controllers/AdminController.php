@@ -56,7 +56,7 @@ class AdminController extends Controller
             ->get()
             ->keyBy('evalue_id');
 
-        $clients = User::where('role', 'passager')
+        $clients = User::whereIn('role', ['client', 'passager'])
             ->select('id', 'name', 'username', 'email', 'telephone', 'created_at')
             ->latest()
             ->get()

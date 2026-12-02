@@ -282,28 +282,59 @@ function CasablancaMap({ onRouteChange, raccourcis = [], height = '390px', readO
     setErreurGps('');
   };
 
-  /* Place uniquement le point de départ (A) sur la position GPS actuelle */
+  /* Place uniquement le point de départ (A) sur la position actuelle */
   const utiliserMaPosition = () => {
+    const appliquerPosition = async (lat, lon) => {
+      setFocusCible({ lat, lon, ts: Date.now() });
+      setPointA({ lat, lon, adresse: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
+      const adresse = await reverseGeocode(lat, lon);
+      setPointA((prev) => (prev ? { ...prev, adresse } : null));
+      setGpsEnCours(false);
+    };
+
+    const fallbackGeoIP = async () => {
+      try {
+        const res = await fetch('https://get.geojs.io/v1/ip/geo.json');
+        const data = await res.json();
+        const lat = parseFloat(data.latitude);
+        const lon = parseFloat(data.longitude);
+        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+          await appliquerPosition(lat, lon);
+          return;
+        }
+      } catch {
+        // Ignore
+      }
+      setErreurGps('Impossible de détecter votre position actuelle.');
+      setGpsEnCours(false);
+    };
+
     if (!navigator.geolocation) {
-      setErreurGps('Géolocalisation non supportée par votre navigateur.');
+      setGpsEnCours(true);
+      fallbackGeoIP();
       return;
     }
+
     setErreurGps('');
     setGpsEnCours(true);
+
+    // 1. Essai haute précision (GPS / Wi-Fi précis, sans cache obsolète)
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: lat, longitude: lon } = pos.coords;
-        setFocusCible({ lat, lon, ts: Date.now() });
-        setPointA({ lat, lon, adresse: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
-        const adresse = await reverseGeocode(lat, lon);
-        setPointA((prev) => (prev ? { ...prev, adresse } : null));
-        setGpsEnCours(false);
+      (pos) => appliquerPosition(pos.coords.latitude, pos.coords.longitude),
+      (err) => {
+        if (err?.code === 1) {
+          setErreurGps('Accès à la localisation refusé. Autorisez-la dans votre navigateur.');
+          setGpsEnCours(false);
+          return;
+        }
+        // 2. Fallback précision standard navigateur
+        navigator.geolocation.getCurrentPosition(
+          (pos2) => appliquerPosition(pos2.coords.latitude, pos2.coords.longitude),
+          () => fallbackGeoIP(),
+          { enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 }
+        );
       },
-      () => {
-        setErreurGps('Impossible d’accéder à votre position GPS.');
-        setGpsEnCours(false);
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
     );
   };
 

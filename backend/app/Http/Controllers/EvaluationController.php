@@ -65,7 +65,7 @@ class EvaluationController extends Controller
     {
         $user = Auth::user();
 
-        $evaluations = Evaluation::with(['evaluateur:id,nom,username', 'course:id,depart,arrivee'])
+        $evaluations = Evaluation::with(['evaluateur:id,name,username', 'course:id,depart,arrivee'])
             ->where('evalue_id', $user->id)
             ->orderByDesc('created_at')
             ->get();
